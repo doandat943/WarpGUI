@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=app.drey.WarpGUI
+Exec=@bindir@/warp-gui --gapplication-service
