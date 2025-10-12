@@ -2,9 +2,9 @@ using Gtk 4.0;
 using Adw 1;
 
 template $WarpGuiWindow: Adw.ApplicationWindow {
-  title: _("Warp-gui");
+  title: _("Cloudflare Warp");
   default-width: 400;
-  default-height: 300;
+  default-height: 500;
 
   content: Adw.ToolbarView {
     [top]
@@ -20,41 +20,80 @@ template $WarpGuiWindow: Adw.ApplicationWindow {
 
     content: Box {
       orientation: vertical;
-      spacing: 20;
-      margin-start: 20;
-      margin-end: 20;
-      margin-top: 20;
-      margin-bottom: 20;
+      halign: center;
+      valign: center;
+      spacing: 30;
+      margin-start: 40;
+      margin-end: 40;
+      margin-top: 40;
+      margin-bottom: 40;
 
+      // Account Type Label
+      Label account_type_label {
+        label: _("WARP");
+        css-classes: ["title-1", "account-type"];
+        halign: center;
+      }
+
+      // Toggle Switch Container
+      Box toggle_container {
+        orientation: horizontal;
+        halign: center;
+        spacing: 0;
+
+        Button toggle_button {
+          css-classes: ["toggle-switch"];
+          halign: center;
+          valign: center;
+          width-request: 180;
+          height-request: 90;
+        }
+      }
+
+      // Status Label
       Label status_label {
-        label: _("Status: Disconnected");
-        css-classes: ["title-2"];
+        label: _("Disconnected");
+        css-classes: ["title-2", "status-label"];
+        halign: center;
       }
 
-      Button connect_button {
-        label: _("Connect");
-        css-classes: ["suggested-action"];
+      // Privacy Message
+      Label privacy_label {
+        label: _("Your internet is not private");
+        css-classes: ["dim-label"];
+        halign: center;
+        wrap: true;
+        justify: center;
       }
 
-      Button disconnect_button {
-        label: _("Disconnect");
-        sensitive: false;
+      // Spacer
+      Box {
+        vexpand: true;
       }
 
-      Separator {}
+      // Account Management Section (Hidden by default)
+      Box account_box {
+        orientation: vertical;
+        spacing: 12;
+        visible: false;
 
-      Label account_label {
-        label: _("Account Management");
-        css-classes: ["heading"];
-      }
+        Separator {}
 
-      Button register_button {
-        label: _("Register Account");
-      }
+        Label {
+          label: _("Account Management");
+          css-classes: ["heading"];
+          halign: start;
+        }
 
-      Button delete_button {
-        label: _("Delete Account");
-        css-classes: ["destructive-action"];
+        Button register_button {
+          label: _("Register Account");
+          css-classes: ["flat"];
+        }
+
+        Button delete_button {
+          label: _("Delete Account");
+          css-classes: ["flat", "destructive-action"];
+        }
       }
     };
   };

@@ -7,8 +7,6 @@ use std::process::{Command, Output};
 #[derive(Serialize, Debug, Clone)]
 pub enum StatusCode {
     UnknownError,
-    UnexpectedError,
-    ParsingError,
     DaemonError,
     RegisterAccountError,
     Success,
@@ -93,15 +91,19 @@ impl Api {
 
         if result.status.success() {
             let stdout: Cow<str> = String::from_utf8_lossy(&result.stdout);
-            let parts: Vec<&str> = stdout.split(':').collect();
+            
+            // Parse "Status update: <status>" format
+            let raw_status = stdout
+                .lines()
+                .find(|line| line.starts_with("Status update:"))
+                .and_then(|line| line.split(':').nth(1))
+                .map(|s| s.trim())
+                .unwrap_or("Unknown");
 
-            if parts.len() > 2 {
-                let lines: Vec<&str> = parts[2].split('\n').collect();
-                return Ok(Response::new(StatusCode::Success, "", lines[0].trim()));
-            } else if parts.len() > 1 {
-                let lines: Vec<&str> = parts[1].split('\n').collect();
-                return Ok(Response::new(StatusCode::Success, "", lines[0].trim()));
-            }
+            // Parse and format detailed status messages
+            let formatted_status = Self::format_status_message(raw_status);
+
+            return Ok(Response::new(StatusCode::Success, "", &formatted_status));
         } else {
             let stderr: Cow<str> = String::from_utf8_lossy(&result.stderr);
 
@@ -119,18 +121,24 @@ impl Api {
                 )));
             }
         }
-
-        Err(anyhow!(Response::new(
-            StatusCode::ParsingError,
-            "Unexpected error while parsing warp-cli output",
-            "No details available",
-        )
-        .to_string()))
     }
 
-    pub fn is_connected(&self) -> Result<bool> {
-        let status = self.status()?;
-        Ok(status.details == "Connecting" || status.details == "Connected")
+    fn format_status_message(raw_status: &str) -> String {
+        let lower_status = raw_status.to_lowercase();
+        
+        // Check for final states first
+        if lower_status == "connected" {
+            return "Connected".to_string();
+        }
+        
+        if lower_status == "disconnected" {
+            return "Disconnected".to_string();
+        }
+        
+        // Everything else is considered "Connecting"
+        // This includes: "Connecting", "Performing connectivity check", 
+        // "Establishing connection", "Happy Eyeballs", "Validating DNS", etc.
+        "Connecting".to_string()
     }
 
     pub fn register_account(&self) -> Result<Response> {

@@ -29,7 +29,7 @@ use std::time::Duration;
 use crate::api::Api;
 
 #[derive(Debug, Clone)]
-enum Message {
+pub(self) enum Message {
     UpdateStatus(crate::api::Response),
     ShowError(String),
     ShowInfo(String),
@@ -43,18 +43,22 @@ mod imp {
     pub struct WarpGuiWindowImp {
         // Template widgets
         #[template_child]
+        pub account_type_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub toggle_button: TemplateChild<gtk::Button>,
+        #[template_child]
         pub status_label: TemplateChild<gtk::Label>,
         #[template_child]
-        pub connect_button: TemplateChild<gtk::Button>,
-        #[template_child]
-        pub disconnect_button: TemplateChild<gtk::Button>,
+        pub privacy_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub register_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub delete_button: TemplateChild<gtk::Button>,
 
-        // Message queue for thread communication
-        pub message_queue: RefCell<Option<Arc<Mutex<Vec<Message>>>>>,
+        // Message queue for thread communication (only used internally)
+        pub(super) message_queue: RefCell<Option<Arc<Mutex<Vec<Message>>>>>,
+        // Store current connection state
+        pub(super) is_connected: RefCell<bool>,
     }
 
     #[glib::object_subclass]
@@ -92,10 +96,7 @@ mod imp {
                 for msg in messages.drain(..) {
                     match msg {
                         Message::UpdateStatus(response) => {
-                            obj.imp().status_label.set_text(&format!("Status: {}", response.details));
-                            let is_connected = matches!(response.details.as_str(), "Connected" | "Connecting");
-                            obj.imp().connect_button.set_sensitive(!is_connected);
-                            obj.imp().disconnect_button.set_sensitive(is_connected);
+                            obj.update_ui_from_status(&response);
                         }
                         Message::ShowError(error) => {
                             obj.show_error(&error);
@@ -117,7 +118,7 @@ mod imp {
             let mq_for_polling = message_queue.clone();
             thread::spawn(move || {
                 loop {
-                    thread::sleep(Duration::from_secs(3));
+                    thread::sleep(Duration::from_secs(1));
                     if let Ok(response) = api_for_polling.status() {
                         mq_for_polling.lock().unwrap().push(Message::UpdateStatus(response));
                     }
@@ -147,61 +148,62 @@ impl WarpGuiWindow {
         let api = Api::new();
         let message_queue = self.imp().message_queue.borrow().as_ref().unwrap().clone();
 
-        self.imp().connect_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
+        // Toggle button for connect/disconnect
+        let mq_toggle = message_queue.clone();
+        self.imp().toggle_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+            let is_connected = *window.imp().is_connected.borrow();
             let api = api.clone();
-            let mq = message_queue.clone();
+            let mq = mq_toggle.clone();
+            
             thread::spawn(move || {
-                match api.connect() {
-                    Ok(true) => {
-                        if let Ok(response) = api.status() {
-                            mq.lock().unwrap().push(Message::UpdateStatus(response));
-                        } else {
-                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
+                if is_connected {
+                    // Disconnect
+                    match api.disconnect() {
+                        Ok(true) => {
+                            if let Ok(response) = api.status() {
+                                mq.lock().unwrap().push(Message::UpdateStatus(response));
+                            }
+                        }
+                        Ok(false) => {
+                            mq.lock().unwrap().push(Message::ShowError("Failed to disconnect".to_string()));
+                        }
+                        Err(e) => {
+                            mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
                         }
                     }
-                    Ok(false) => {
-                        mq.lock().unwrap().push(Message::ShowError("Failed to connect".to_string()));
-                    }
-                    Err(e) => {
-                        mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
+                } else {
+                    // Connect
+                    match api.connect() {
+                        Ok(true) => {
+                            if let Ok(response) = api.status() {
+                                mq.lock().unwrap().push(Message::UpdateStatus(response));
+                            }
+                        }
+                        Ok(false) => {
+                            mq.lock().unwrap().push(Message::ShowError("Failed to connect".to_string()));
+                        }
+                        Err(e) => {
+                            mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
+                        }
                     }
                 }
             });
-        }));
+        }
+        ));
 
-        self.imp().disconnect_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
+        let mq_register = message_queue.clone();
+        self.imp().register_button.connect_clicked(move |_| {
             let api = api.clone();
-            let mq = message_queue.clone();
-            thread::spawn(move || {
-                match api.disconnect() {
-                    Ok(true) => {
-                        if let Ok(response) = api.status() {
-                            mq.lock().unwrap().push(Message::UpdateStatus(response));
-                        } else {
-                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
-                        }
-                    }
-                    Ok(false) => {
-                        mq.lock().unwrap().push(Message::ShowError("Failed to disconnect".to_string()));
-                    }
-                    Err(e) => {
-                        mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
-                    }
-                }
-            });
-        }));
-
-        self.imp().register_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
-            let api = api.clone();
-            let mq = message_queue.clone();
+            let mq = mq_register.clone();
             thread::spawn(move || {
                 match api.register_account() {
                     Ok(_) => {
                         mq.lock().unwrap().push(Message::ShowInfo("Account registered successfully".to_string()));
                         if let Ok(response) = api.status() {
                             mq.lock().unwrap().push(Message::UpdateStatus(response));
-                        } else {
-                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
                         }
                     }
                     Err(e) => {
@@ -209,19 +211,18 @@ impl WarpGuiWindow {
                     }
                 }
             });
-        }));
+        });
 
-        self.imp().delete_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
+        let mq_delete = message_queue.clone();
+        self.imp().delete_button.connect_clicked(move |_| {
             let api = api.clone();
-            let mq = message_queue.clone();
+            let mq = mq_delete.clone();
             thread::spawn(move || {
                 match api.delete_account() {
                     Ok(_) => {
                         mq.lock().unwrap().push(Message::ShowInfo("Account deleted successfully".to_string()));
                         if let Ok(response) = api.status() {
                             mq.lock().unwrap().push(Message::UpdateStatus(response));
-                        } else {
-                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
                         }
                     }
                     Err(e) => {
@@ -229,7 +230,7 @@ impl WarpGuiWindow {
                     }
                 }
             });
-        }));
+        });
     }
 
     fn update_status(&self) {
@@ -261,5 +262,56 @@ impl WarpGuiWindow {
             .modal(true)
             .build();
         dialog.show(Some(self));
+    }
+
+    fn update_ui_from_status(&self, response: &crate::api::Response) {
+        let status_text = &response.details;
+        let is_connected = status_text == "Connected";
+        let is_connecting = status_text == "Connecting";
+        
+        *self.imp().is_connected.borrow_mut() = is_connected;
+
+        // Update status label
+        self.imp().status_label.set_text(status_text);
+
+        // Update privacy label
+        if is_connected {
+            self.imp().privacy_label.set_text("Your internet is private");
+            self.imp().privacy_label.remove_css_class("status-disconnected");
+            self.imp().privacy_label.remove_css_class("status-connecting");
+            self.imp().privacy_label.add_css_class("status-connected");
+        } else if is_connecting {
+            self.imp().privacy_label.set_text("Securing your connection...");
+            self.imp().privacy_label.remove_css_class("status-disconnected");
+            self.imp().privacy_label.remove_css_class("status-connected");
+            self.imp().privacy_label.add_css_class("status-connecting");
+        } else {
+            self.imp().privacy_label.set_text("Your internet is not private");
+            self.imp().privacy_label.remove_css_class("status-connected");
+            self.imp().privacy_label.remove_css_class("status-connecting");
+            self.imp().privacy_label.add_css_class("status-disconnected");
+        }
+
+        // Update toggle button style
+        if is_connected {
+            self.imp().toggle_button.add_css_class("toggle-active");
+            self.imp().status_label.add_css_class("status-connected");
+            self.imp().status_label.remove_css_class("status-disconnected");
+            self.imp().status_label.remove_css_class("status-connecting");
+        } else if is_connecting {
+            self.imp().toggle_button.remove_css_class("toggle-active");
+            self.imp().status_label.add_css_class("status-connecting");
+            self.imp().status_label.remove_css_class("status-connected");
+            self.imp().status_label.remove_css_class("status-disconnected");
+        } else {
+            self.imp().toggle_button.remove_css_class("toggle-active");
+            self.imp().status_label.add_css_class("status-disconnected");
+            self.imp().status_label.remove_css_class("status-connected");
+            self.imp().status_label.remove_css_class("status-connecting");
+        }
+
+        // Update account type label based on response (if available)
+        // This would need parsing from warp-cli output
+        // For now, we'll keep it as WARP
     }
 }

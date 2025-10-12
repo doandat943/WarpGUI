@@ -55,6 +55,12 @@ mod imp {
         // to do that, we'll just present any existing window.
         fn activate(&self) {
             let application = self.obj();
+            
+            // Load custom CSS on first activation
+            if application.windows().is_empty() {
+                application.load_css();
+            }
+            
             // Get the current window or create one if necessary
             let window = application.active_window().unwrap_or_else(|| {
                 let window = WarpGuiWindow::new(&*application);
@@ -83,6 +89,18 @@ impl WarpGuiApplication {
             .property("flags", flags)
             .property("resource-base-path", "/app/drey/WarpGUI")
             .build()
+    }
+
+    fn load_css(&self) {
+        let provider = gtk::CssProvider::new();
+        provider.load_from_string(include_str!("style.css"));
+        
+        // Add the provider to the default screen
+        gtk::style_context_add_provider_for_display(
+            &gtk::gdk::Display::default().expect("Could not connect to a display."),
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
     }
 
     fn setup_gactions(&self) {

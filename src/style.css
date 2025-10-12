@@ -1,0 +1,159 @@
+/* Cloudflare WARP GUI Styles */
+
+/* Main window background */
+window {
+  background-color: #2b2b2b;
+}
+
+/* Account type label */
+.account-type {
+  color: #ff8c42;
+  font-weight: bold;
+  font-size: 32pt;
+  margin-bottom: 20px;
+}
+
+.account-type.teams {
+  color: #5b8def;
+}
+
+.account-type.warp-plus {
+  color: #ff8c42;
+}
+
+/* Toggle switch button */
+.toggle-switch {
+  background: linear-gradient(90deg, #4a4a4a 0%, #5a5a5a 100%);
+  border-radius: 45px;
+  border: none;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.3);
+  transition: all 0.3s ease;
+  min-width: 180px;
+  min-height: 90px;
+  padding: 8px;
+}
+
+.toggle-switch:hover {
+  background: linear-gradient(90deg, #555555 0%, #656565 100%);
+}
+
+/* Active toggle switch */
+.toggle-switch.toggle-active {
+  background: linear-gradient(90deg, #ff6b35 0%, #ff8c42 100%);
+  box-shadow: 0 0 20px rgba(255, 140, 66, 0.5),
+              inset 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.toggle-switch.toggle-active:hover {
+  background: linear-gradient(90deg, #ff7744 0%, #ff9a55 100%);
+}
+
+/* Teams account toggle */
+.toggle-switch.toggle-active.teams {
+  background: linear-gradient(90deg, #4a7bde 0%, #5b8def 100%);
+  box-shadow: 0 0 20px rgba(91, 141, 239, 0.5),
+              inset 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+/* Status label */
+.status-label {
+  font-size: 24pt;
+  font-weight: 600;
+  margin-top: 10px;
+}
+
+.status-label.status-connected {
+  color: #7bc7ab;
+}
+
+.status-label.status-connecting {
+  color: #ffb347;
+}
+
+.status-label.status-disconnected {
+  color: #ff5039;
+}
+
+.status-label.status-disconnected {
+  color: #ff5039;
+}
+
+/* Privacy message */
+.privacy-label {
+  font-size: 11pt;
+  color: #ffffff;
+  opacity: 0.9;
+}
+
+.privacy-label.status-connecting {
+  color: #ffa844;
+  opacity: 1.0;
+}
+
+/* Buttons */
+button {
+  border-radius: 8px;
+  padding: 12px 24px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+button:active {
+  transform: translateY(0);
+}
+
+/* Flat buttons for account management */
+button.flat {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+button.flat:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* Destructive action button */
+button.destructive-action {
+  color: #ff5039;
+}
+
+button.destructive-action:hover {
+  background: rgba(255, 80, 57, 0.1);
+  border-color: #ff5039;
+}
+
+/* Header bar */
+headerbar {
+  background: #1f1f1f;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+headerbar button {
+  border-radius: 6px;
+}
+
+/* Dim label styling */
+.dim-label {
+  opacity: 0.7;
+}
+
+/* Separator */
+separator {
+  background: rgba(255, 255, 255, 0.1);
+  margin: 12px 0;
+}
+
+/* Headings */
+.heading {
+  font-size: 12pt;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+  margin-bottom: 8px;
+}
