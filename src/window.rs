@@ -21,20 +21,43 @@
 use gtk::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{gio, glib};
+use std::cell::RefCell;
+use std::thread;
+use std::sync::{Arc, Mutex};
+
+use crate::api::Api;
+
+#[derive(Debug, Clone)]
+enum Message {
+    UpdateStatus(crate::api::Response),
+    ShowError(String),
+    ShowInfo(String),
+}
 
 mod imp {
     use super::*;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/app/drey/WarpGUI/window.ui")]
-    pub struct WarpGuiWindow {
+    pub struct WarpGuiWindowImp {
         // Template widgets
         #[template_child]
-        pub label: TemplateChild<gtk::Label>,
+        pub status_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub connect_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub disconnect_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub register_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub delete_button: TemplateChild<gtk::Button>,
+
+        // Message queue for thread communication
+        pub message_queue: RefCell<Option<Arc<Mutex<Vec<Message>>>>>,
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for WarpGuiWindow {
+    impl ObjectSubclass for WarpGuiWindowImp {
         const NAME: &'static str = "WarpGuiWindow";
         type Type = super::WarpGuiWindow;
         type ParentType = adw::ApplicationWindow;
@@ -48,15 +71,54 @@ mod imp {
         }
     }
 
-    impl ObjectImpl for WarpGuiWindow {}
-    impl WidgetImpl for WarpGuiWindow {}
-    impl WindowImpl for WarpGuiWindow {}
-    impl ApplicationWindowImpl for WarpGuiWindow {}
-    impl AdwApplicationWindowImpl for WarpGuiWindow {}
+    impl ObjectImpl for WarpGuiWindowImp {
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            // Create message queue for thread communication
+            let message_queue = Arc::new(Mutex::new(Vec::new()));
+            *self.message_queue.borrow_mut() = Some(message_queue.clone());
+
+            // Attach idle handler to process messages
+            let obj = self.obj();
+            let weak_obj: glib::WeakRef<glib::Object> = glib::WeakRef::new();
+            weak_obj.set(Some(obj.upcast_ref::<glib::Object>()));
+            glib::idle_add_local(move || {
+                let gobj = weak_obj.upgrade().unwrap();
+                let obj = gobj.downcast_ref::<super::WarpGuiWindow>().unwrap();
+                let mut messages = message_queue.lock().unwrap();
+                for msg in messages.drain(..) {
+                    match msg {
+                        Message::UpdateStatus(response) => {
+                            obj.imp().status_label.set_text(&format!("Status: {}", response.details));
+                            let is_connected = matches!(response.details.as_str(), "Connected" | "Connecting");
+                            obj.imp().connect_button.set_sensitive(!is_connected);
+                            obj.imp().disconnect_button.set_sensitive(is_connected);
+                        }
+                        Message::ShowError(error) => {
+                            obj.show_error(&error);
+                        }
+                        Message::ShowInfo(info) => {
+                            obj.show_info(&info);
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+
+            let obj = self.obj();
+            obj.setup_callbacks();
+            obj.update_status();
+        }
+    }
+    impl WidgetImpl for WarpGuiWindowImp {}
+    impl WindowImpl for WarpGuiWindowImp {}
+    impl ApplicationWindowImpl for WarpGuiWindowImp {}
+    impl AdwApplicationWindowImpl for WarpGuiWindowImp {}
 }
 
 glib::wrapper! {
-    pub struct WarpGuiWindow(ObjectSubclass<imp::WarpGuiWindow>)
+    pub struct WarpGuiWindow(ObjectSubclass<imp::WarpGuiWindowImp>)
         @extends gtk::Widget, gtk::Window, gtk::ApplicationWindow, adw::ApplicationWindow,        @implements gio::ActionGroup, gio::ActionMap;
 }
 
@@ -65,5 +127,125 @@ impl WarpGuiWindow {
         glib::Object::builder()
             .property("application", application)
             .build()
+    }
+
+    fn setup_callbacks(&self) {
+        let api = Api::new();
+        let message_queue = self.imp().message_queue.borrow().as_ref().unwrap().clone();
+
+        self.imp().connect_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
+            let api = api.clone();
+            let mq = message_queue.clone();
+            thread::spawn(move || {
+                match api.connect() {
+                    Ok(true) => {
+                        if let Ok(response) = api.status() {
+                            mq.lock().unwrap().push(Message::UpdateStatus(response));
+                        } else {
+                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
+                        }
+                    }
+                    Ok(false) => {
+                        mq.lock().unwrap().push(Message::ShowError("Failed to connect".to_string()));
+                    }
+                    Err(e) => {
+                        mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
+                    }
+                }
+            });
+        }));
+
+        self.imp().disconnect_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
+            let api = api.clone();
+            let mq = message_queue.clone();
+            thread::spawn(move || {
+                match api.disconnect() {
+                    Ok(true) => {
+                        if let Ok(response) = api.status() {
+                            mq.lock().unwrap().push(Message::UpdateStatus(response));
+                        } else {
+                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
+                        }
+                    }
+                    Ok(false) => {
+                        mq.lock().unwrap().push(Message::ShowError("Failed to disconnect".to_string()));
+                    }
+                    Err(e) => {
+                        mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
+                    }
+                }
+            });
+        }));
+
+        self.imp().register_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
+            let api = api.clone();
+            let mq = message_queue.clone();
+            thread::spawn(move || {
+                match api.register_account() {
+                    Ok(_) => {
+                        mq.lock().unwrap().push(Message::ShowInfo("Account registered successfully".to_string()));
+                        if let Ok(response) = api.status() {
+                            mq.lock().unwrap().push(Message::UpdateStatus(response));
+                        } else {
+                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
+                        }
+                    }
+                    Err(e) => {
+                        mq.lock().unwrap().push(Message::ShowError(format!("Registration failed: {}", e)));
+                    }
+                }
+            });
+        }));
+
+        self.imp().delete_button.connect_clicked(glib::clone!(@weak self as window, @strong message_queue => move |_| {
+            let api = api.clone();
+            let mq = message_queue.clone();
+            thread::spawn(move || {
+                match api.delete_account() {
+                    Ok(_) => {
+                        mq.lock().unwrap().push(Message::ShowInfo("Account deleted successfully".to_string()));
+                        if let Ok(response) = api.status() {
+                            mq.lock().unwrap().push(Message::UpdateStatus(response));
+                        } else {
+                            mq.lock().unwrap().push(Message::UpdateStatus(crate::api::Response::new(crate::api::StatusCode::UnknownError, "Unknown", "Unknown")));
+                        }
+                    }
+                    Err(e) => {
+                        mq.lock().unwrap().push(Message::ShowError(format!("Deletion failed: {}", e)));
+                    }
+                }
+            });
+        }));
+    }
+
+    fn update_status(&self) {
+        let api = Api::new();
+        let mq = self.imp().message_queue.borrow().as_ref().unwrap().clone();
+        thread::spawn(move || {
+            match api.status() {
+                Ok(response) => {
+                    mq.lock().unwrap().push(Message::UpdateStatus(response));
+                }
+                Err(e) => {
+                    mq.lock().unwrap().push(Message::ShowError(format!("Failed to get status: {}", e)));
+                }
+            }
+        });
+    }
+
+    fn show_error(&self, message: &str) {
+        let dialog = gtk::AlertDialog::builder()
+            .message(message)
+            .modal(true)
+            .build();
+        dialog.show(Some(self));
+    }
+
+    fn show_info(&self, message: &str) {
+        let dialog = gtk::AlertDialog::builder()
+            .message(message)
+            .modal(true)
+            .build();
+        dialog.show(Some(self));
     }
 }

@@ -3,8 +3,8 @@ using Adw 1;
 
 template $WarpGuiWindow: Adw.ApplicationWindow {
   title: _("Warp-gui");
-  default-width: 800;
-  default-height: 600;
+  default-width: 400;
+  default-height: 300;
 
   content: Adw.ToolbarView {
     [top]
@@ -18,12 +18,44 @@ template $WarpGuiWindow: Adw.ApplicationWindow {
       }
     }
 
-    content: Label label {
-      label: _("Hello, World!");
+    content: Box {
+      orientation: vertical;
+      spacing: 20;
+      margin-start: 20;
+      margin-end: 20;
+      margin-top: 20;
+      margin-bottom: 20;
 
-      styles [
-        "title-1",
-      ]
+      Label status_label {
+        label: _("Status: Disconnected");
+        css-classes: ["title-2"];
+      }
+
+      Button connect_button {
+        label: _("Connect");
+        css-classes: ["suggested-action"];
+      }
+
+      Button disconnect_button {
+        label: _("Disconnect");
+        sensitive: false;
+      }
+
+      Separator {}
+
+      Label account_label {
+        label: _("Account Management");
+        css-classes: ["heading"];
+      }
+
+      Button register_button {
+        label: _("Register Account");
+      }
+
+      Button delete_button {
+        label: _("Delete Account");
+        css-classes: ["destructive-action"];
+      }
     };
   };
 }
