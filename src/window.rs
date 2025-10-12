@@ -90,8 +90,12 @@ mod imp {
             weak_obj.set(Some(obj.upcast_ref::<glib::Object>()));
             let message_queue_clone = message_queue.clone();
             glib::idle_add_local(move || {
-                let gobj = weak_obj.upgrade().unwrap();
-                let obj = gobj.downcast_ref::<super::WarpGuiWindow>().unwrap();
+                let Some(gobj) = weak_obj.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let Some(obj) = gobj.downcast_ref::<super::WarpGuiWindow>() else {
+                    return glib::ControlFlow::Break;
+                };
                 let mut messages = message_queue_clone.lock().unwrap();
                 for msg in messages.drain(..) {
                     match msg {
