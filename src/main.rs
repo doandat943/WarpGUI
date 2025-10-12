@@ -38,7 +38,7 @@ fn main() -> glib::ExitCode {
     textdomain(GETTEXT_PACKAGE).expect("Unable to switch to the text domain");
 
     // Load resources
-    let resources = gio::Resource::load(PKGDATADIR.to_owned() + "/warp-gui.gresource")
+    let resources = gio::Resource::load(PKGDATADIR.to_owned() + "/ui-resources.gresource")
         .expect("Could not load resources");
     gio::resources_register(&resources);
 

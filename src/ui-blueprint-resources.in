@@ -1,0 +1,4 @@
+# List of Blueprint files to compile.
+# Please keep this file sorted alphabetically.
+shortcuts-dialog.blp
+window.blp

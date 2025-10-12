@@ -1,21 +1,59 @@
-pkgdatadir = get_option('prefix') / get_option('datadir') / meson.project_name()
-gnome = import('gnome')
 
-blueprints = custom_target('blueprints',
-  input: files(
-    'window.blp',
-    'shortcuts-dialog.blp',
-  ),
+# Determine PKGDATADIR: use build directory for development, install directory for release
+pkgdatadir = get_option('prefix') / get_option('datadir') / meson.project_name()
+
+if get_option('buildtype') == 'debug'
+  pkgdatadir = meson.project_build_root() / 'src'
+endif
+
+gnome = import('gnome')
+fs = import('fs')
+
+# Compile Blueprint resources
+blp_files = []
+foreach line : fs.read('ui-blueprint-resources.in').splitlines()
+    if not line.startswith('#') and line.strip() != ''
+        blp_files += line
+    endif
+endforeach
+
+blueprints = custom_target(
+  'blueprints',
+  input: blp_files,
   output: '.',
-  command: [find_program('blueprint-compiler'), 'batch-compile', '@OUTPUT@', '@CURRENT_SOURCE_DIR@', '@INPUT@'],
+  command: [
+    find_program('blueprint-compiler'), 
+    'batch-compile', 
+    '@OUTPUT@', 
+    '@CURRENT_SOURCE_DIR@', 
+    '@INPUT@'
+  ],
 )
 
-gnome.compile_resources('warp-gui',
-  'warp-gui.gresource.xml',
+# Populate the GResource file for the compiled Blueprint files dynamically,
+# using the same file list.
+ui_files_xml = ''
+foreach file : blp_files
+    ui_files_xml += '\n    <file compressed="true" preprocess="xml-stripblanks">' + file.replace(
+        '.blp',
+        '.ui',
+    ) + '</file>'
+endforeach
+
+ui_resources_xml = configure_file(
+    input: 'ui-resources.gresource.xml.in',
+    output: 'ui-resources.gresource.xml',
+    configuration: {'UI_FILES': ui_files_xml},
+)
+
+# Compile the UI files.
+ui_resources = gnome.compile_resources(
+  'ui-resources',
+  ui_resources_xml,
   gresource_bundle: true,
   install: true,
   install_dir: pkgdatadir,
-  dependencies: blueprints,
+  dependencies: [blueprints, ui_resources_xml],
 )
 
 conf = configuration_data()
