@@ -24,6 +24,7 @@ use gtk::{gio, glib};
 use std::cell::RefCell;
 use std::thread;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::api::Api;
 
@@ -83,10 +84,11 @@ mod imp {
             let obj = self.obj();
             let weak_obj: glib::WeakRef<glib::Object> = glib::WeakRef::new();
             weak_obj.set(Some(obj.upcast_ref::<glib::Object>()));
+            let message_queue_clone = message_queue.clone();
             glib::idle_add_local(move || {
                 let gobj = weak_obj.upgrade().unwrap();
                 let obj = gobj.downcast_ref::<super::WarpGuiWindow>().unwrap();
-                let mut messages = message_queue.lock().unwrap();
+                let mut messages = message_queue_clone.lock().unwrap();
                 for msg in messages.drain(..) {
                     match msg {
                         Message::UpdateStatus(response) => {
@@ -109,6 +111,18 @@ mod imp {
             let obj = self.obj();
             obj.setup_callbacks();
             obj.update_status();
+
+            // Start polling thread for realtime status updates
+            let api_for_polling = Api::new();
+            let mq_for_polling = message_queue.clone();
+            thread::spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_secs(3));
+                    if let Ok(response) = api_for_polling.status() {
+                        mq_for_polling.lock().unwrap().push(Message::UpdateStatus(response));
+                    }
+                }
+            });
         }
     }
     impl WidgetImpl for WarpGuiWindowImp {}
