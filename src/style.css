@@ -82,12 +82,19 @@ window {
 .privacy-label {
   font-size: 11pt;
   color: #ffffff;
-  opacity: 0.9;
+  opacity: 0.7;
+}
+
+.privacy-label.status-connected {
+  color: #ffffff;
 }
 
 .privacy-label.status-connecting {
-  color: #ffa844;
-  opacity: 1.0;
+  color: #ffffff;
+}
+
+.privacy-label.status-disconnected {
+  color: #ffffff;
 }
 
 /* Buttons */
@@ -137,11 +144,6 @@ headerbar {
 
 headerbar button {
   border-radius: 6px;
-}
-
-/* Dim label styling */
-.dim-label {
-  opacity: 0.7;
 }
 
 /* Separator */

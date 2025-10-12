@@ -276,7 +276,7 @@ impl WarpGuiWindow {
 
         // Update privacy label
         if is_connected {
-            self.imp().privacy_label.set_text("Your internet is private");
+            self.imp().privacy_label.set_markup("Your internet is <b>private</b>");
             self.imp().privacy_label.remove_css_class("status-disconnected");
             self.imp().privacy_label.remove_css_class("status-connecting");
             self.imp().privacy_label.add_css_class("status-connected");
@@ -286,7 +286,7 @@ impl WarpGuiWindow {
             self.imp().privacy_label.remove_css_class("status-connected");
             self.imp().privacy_label.add_css_class("status-connecting");
         } else {
-            self.imp().privacy_label.set_text("Your internet is not private");
+            self.imp().privacy_label.set_markup("Your internet is <b>not private</b>");
             self.imp().privacy_label.remove_css_class("status-connected");
             self.imp().privacy_label.remove_css_class("status-connecting");
             self.imp().privacy_label.add_css_class("status-disconnected");
