@@ -1,10 +1,5 @@
 /* Cloudflare WARP GUI Styles */
 
-/* Main window background */
-window {
-  background-color: #2b2b2b;
-}
-
 /* Account type label */
 .account-type {
   color: #ff8c42;
@@ -76,8 +71,6 @@ window {
 
 /* Privacy message */
 .privacy-label {
-  font-size: 11pt;
-  color: #ffffff;
   opacity: 0.7;
 }
 
@@ -90,13 +83,5 @@ window {
 }
 
 .privacy-label.status-disconnected {
-  color: #ffffff;
-}
-
-
-
-/* Header bar */
-headerbar {
-  background: #1f1f1f;
   color: #ffffff;
 }

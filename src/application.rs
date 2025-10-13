@@ -61,6 +61,10 @@ mod imp {
                 application.load_css();
             }
             
+            // Force dark mode
+            let style_manager = adw::StyleManager::default();
+            style_manager.set_color_scheme(adw::ColorScheme::ForceDark);
+
             // Get the current window or create one if necessary
             let window = application.active_window().unwrap_or_else(|| {
                 let window = WarpGuiWindow::new(&*application);
