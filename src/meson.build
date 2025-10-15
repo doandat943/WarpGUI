@@ -1,11 +1,5 @@
 
-# Determine PKGDATADIR: use build directory for development, install directory for release
 pkgdatadir = get_option('prefix') / get_option('datadir') / meson.project_name()
-
-if get_option('buildtype') == 'debug'
-  pkgdatadir = meson.project_build_root() / 'src'
-endif
-
 gnome = import('gnome')
 fs = import('fs')
 
