@@ -20,10 +20,12 @@
 
 use gtk::prelude::*;
 use adw::subclass::prelude::*;
+use gtk::glib::SendWeakRef;
 use gtk::{gio, glib};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::api::Api;
@@ -55,8 +57,10 @@ mod imp {
         #[template_child]
         pub delete_button: TemplateChild<gtk::Button>,
 
-        // Message queue for thread communication (only used internally)
-        pub(super) message_queue: RefCell<Option<Arc<Mutex<Vec<Message>>>>>,
+        // Weak reference to this window that can be sent across threads
+        pub(super) weak_self: RefCell<Option<SendWeakRef<super::WarpGuiWindow>>>,
+        // Track whether the window is still alive for background threads
+        pub(super) alive_flag: Arc<AtomicBool>,
         // Store current connection state
         pub(super) is_connected: RefCell<bool>,
     }
@@ -80,38 +84,9 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            // Create message queue for thread communication
-            let message_queue = Arc::new(Mutex::new(Vec::new()));
-            *self.message_queue.borrow_mut() = Some(message_queue.clone());
-
-            // Attach idle handler to process messages
             let obj = self.obj();
-            let weak_obj: glib::WeakRef<glib::Object> = glib::WeakRef::new();
-            weak_obj.set(Some(obj.upcast_ref::<glib::Object>()));
-            let message_queue_clone = message_queue.clone();
-            glib::idle_add_local(move || {
-                let Some(gobj) = weak_obj.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                let Some(obj) = gobj.downcast_ref::<super::WarpGuiWindow>() else {
-                    return glib::ControlFlow::Break;
-                };
-                let mut messages = message_queue_clone.lock().unwrap();
-                for msg in messages.drain(..) {
-                    match msg {
-                        Message::UpdateStatus(response) => {
-                            obj.update_ui_from_status(&response);
-                        }
-                        Message::ShowError(error) => {
-                            obj.show_error(&error);
-                        }
-                        Message::ShowInfo(info) => {
-                            obj.show_info(&info);
-                        }
-                    }
-                }
-                glib::ControlFlow::Continue
-            });
+            *self.weak_self.borrow_mut() = Some(obj.downgrade().into());
+            self.alive_flag.store(true, Ordering::Release);
 
             let obj = self.obj();
             obj.setup_callbacks();
@@ -119,13 +94,26 @@ mod imp {
 
             // Start polling thread for realtime status updates
             let api_for_polling = Api::new();
-            let mq_for_polling = message_queue.clone();
-            thread::spawn(move || {
-                loop {
-                    thread::sleep(Duration::from_secs(1));
-                    if let Ok(response) = api_for_polling.status() {
-                        mq_for_polling.lock().unwrap().push(Message::UpdateStatus(response));
-                    }
+            let dispatcher = self
+                .weak_self
+                .borrow()
+                .as_ref()
+                .expect("Window weak ref not initialized")
+                .clone();
+            let alive = self.alive_flag.clone();
+            thread::spawn(move || loop {
+                if !alive.load(Ordering::Acquire) {
+                    break;
+                }
+
+                thread::sleep(Duration::from_secs(3));
+
+                if !alive.load(Ordering::Acquire) {
+                    break;
+                }
+
+                if let Ok(response) = api_for_polling.status() {
+                    dispatch_message(&dispatcher, Message::UpdateStatus(response));
                 }
             });
         }
@@ -134,6 +122,13 @@ mod imp {
     impl WindowImpl for WarpGuiWindowImp {}
     impl ApplicationWindowImpl for WarpGuiWindowImp {}
     impl AdwApplicationWindowImpl for WarpGuiWindowImp {}
+}
+
+impl Drop for imp::WarpGuiWindowImp {
+    fn drop(&mut self) {
+        self.alive_flag.store(false, Ordering::Release);
+        self.weak_self.get_mut().take();
+    }
 }
 
 glib::wrapper! {
@@ -148,89 +143,179 @@ impl WarpGuiWindow {
             .build()
     }
 
+    fn dispatcher(&self) -> SendWeakRef<Self> {
+        self.imp()
+            .weak_self
+            .borrow()
+            .as_ref()
+            .expect("Message dispatcher not initialized")
+            .clone()
+    }
+
+    fn handle_message(&self, message: Message) {
+        match message {
+            Message::UpdateStatus(response) => self.update_ui_from_status(&response),
+            Message::ShowError(error) => self.show_error(&error),
+            Message::ShowInfo(info) => self.show_info(&info),
+        }
+    }
+
     fn setup_callbacks(&self) {
         let api = Api::new();
-        let message_queue = self.imp().message_queue.borrow().as_ref().unwrap().clone();
+        let dispatcher = self.dispatcher();
+        let alive_flag = self.imp().alive_flag.clone();
 
         // Toggle button for connect/disconnect
-        let mq_toggle = message_queue.clone();
+        let dispatcher_toggle = dispatcher.clone();
+        let alive_toggle = alive_flag.clone();
         self.imp().toggle_button.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
             move |_| {
-            let is_connected = *window.imp().is_connected.borrow();
-            let api = api.clone();
-            let mq = mq_toggle.clone();
-            
-            thread::spawn(move || {
-                if is_connected {
-                    // Disconnect
-                    match api.disconnect() {
-                        Ok(true) => {
-                            if let Ok(response) = api.status() {
-                                mq.lock().unwrap().push(Message::UpdateStatus(response));
+                let is_connected = *window.imp().is_connected.borrow();
+                let api = api.clone();
+                let dispatcher = dispatcher_toggle.clone();
+                let alive = alive_toggle.clone();
+
+                thread::spawn(move || {
+                    if !alive.load(Ordering::Acquire) {
+                        return;
+                    }
+
+                    if is_connected {
+                        // Disconnect
+                        match api.disconnect() {
+                            Ok(true) => {
+                                if let Ok(response) = api.status() {
+                                    if alive.load(Ordering::Acquire) {
+                                        dispatch_message(
+                                            &dispatcher,
+                                            Message::UpdateStatus(response),
+                                        );
+                                    }
+                                }
+                            }
+                            Ok(false) => {
+                                if alive.load(Ordering::Acquire) {
+                                    dispatch_message(
+                                        &dispatcher,
+                                        Message::ShowError("Failed to disconnect".to_string()),
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                if alive.load(Ordering::Acquire) {
+                                    dispatch_message(
+                                        &dispatcher,
+                                        Message::ShowError(format!("Error: {}", e)),
+                                    );
+                                }
                             }
                         }
-                        Ok(false) => {
-                            mq.lock().unwrap().push(Message::ShowError("Failed to disconnect".to_string()));
-                        }
-                        Err(e) => {
-                            mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
-                        }
-                    }
-                } else {
-                    // Connect
-                    match api.connect() {
-                        Ok(true) => {
-                            if let Ok(response) = api.status() {
-                                mq.lock().unwrap().push(Message::UpdateStatus(response));
+                    } else {
+                        // Connect
+                        match api.connect() {
+                            Ok(true) => {
+                                if let Ok(response) = api.status() {
+                                    if alive.load(Ordering::Acquire) {
+                                        dispatch_message(
+                                            &dispatcher,
+                                            Message::UpdateStatus(response),
+                                        );
+                                    }
+                                }
+                            }
+                            Ok(false) => {
+                                if alive.load(Ordering::Acquire) {
+                                    dispatch_message(
+                                        &dispatcher,
+                                        Message::ShowError("Failed to connect".to_string()),
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                if alive.load(Ordering::Acquire) {
+                                    dispatch_message(
+                                        &dispatcher,
+                                        Message::ShowError(format!("Error: {}", e)),
+                                    );
+                                }
                             }
                         }
-                        Ok(false) => {
-                            mq.lock().unwrap().push(Message::ShowError("Failed to connect".to_string()));
-                        }
-                        Err(e) => {
-                            mq.lock().unwrap().push(Message::ShowError(format!("Error: {}", e)));
-                        }
                     }
-                }
-            });
-        }
+                });
+            }
         ));
 
-        let mq_register = message_queue.clone();
+        let dispatcher_register = dispatcher.clone();
+        let alive_register = alive_flag.clone();
         self.imp().register_button.connect_clicked(move |_| {
             let api = api.clone();
-            let mq = mq_register.clone();
+            let dispatcher = dispatcher_register.clone();
+            let alive = alive_register.clone();
             thread::spawn(move || {
+                if !alive.load(Ordering::Acquire) {
+                    return;
+                }
+
                 match api.register_account() {
                     Ok(_) => {
-                        mq.lock().unwrap().push(Message::ShowInfo("Account registered successfully".to_string()));
+                        if alive.load(Ordering::Acquire) {
+                            dispatch_message(
+                                &dispatcher,
+                                Message::ShowInfo("Account registered successfully".to_string()),
+                            );
+                        }
                         if let Ok(response) = api.status() {
-                            mq.lock().unwrap().push(Message::UpdateStatus(response));
+                            if alive.load(Ordering::Acquire) {
+                                dispatch_message(&dispatcher, Message::UpdateStatus(response));
+                            }
                         }
                     }
                     Err(e) => {
-                        mq.lock().unwrap().push(Message::ShowError(format!("Registration failed: {}", e)));
+                        if alive.load(Ordering::Acquire) {
+                            dispatch_message(
+                                &dispatcher,
+                                Message::ShowError(format!("Registration failed: {}", e)),
+                            );
+                        }
                     }
                 }
             });
         });
 
-        let mq_delete = message_queue.clone();
+        let dispatcher_delete = dispatcher.clone();
+        let alive_delete = alive_flag.clone();
         self.imp().delete_button.connect_clicked(move |_| {
             let api = api.clone();
-            let mq = mq_delete.clone();
+            let dispatcher = dispatcher_delete.clone();
+            let alive = alive_delete.clone();
             thread::spawn(move || {
+                if !alive.load(Ordering::Acquire) {
+                    return;
+                }
+
                 match api.delete_account() {
                     Ok(_) => {
-                        mq.lock().unwrap().push(Message::ShowInfo("Account deleted successfully".to_string()));
+                        if alive.load(Ordering::Acquire) {
+                            dispatch_message(
+                                &dispatcher,
+                                Message::ShowInfo("Account deleted successfully".to_string()),
+                            );
+                        }
                         if let Ok(response) = api.status() {
-                            mq.lock().unwrap().push(Message::UpdateStatus(response));
+                            if alive.load(Ordering::Acquire) {
+                                dispatch_message(&dispatcher, Message::UpdateStatus(response));
+                            }
                         }
                     }
                     Err(e) => {
-                        mq.lock().unwrap().push(Message::ShowError(format!("Deletion failed: {}", e)));
+                        if alive.load(Ordering::Acquire) {
+                            dispatch_message(
+                                &dispatcher,
+                                Message::ShowError(format!("Deletion failed: {}", e)),
+                            );
+                        }
                     }
                 }
             });
@@ -239,14 +324,26 @@ impl WarpGuiWindow {
 
     fn update_status(&self) {
         let api = Api::new();
-        let mq = self.imp().message_queue.borrow().as_ref().unwrap().clone();
+        let dispatcher = self.dispatcher();
+        let alive = self.imp().alive_flag.clone();
         thread::spawn(move || {
+            if !alive.load(Ordering::Acquire) {
+                return;
+            }
+
             match api.status() {
                 Ok(response) => {
-                    mq.lock().unwrap().push(Message::UpdateStatus(response));
+                    if alive.load(Ordering::Acquire) {
+                        dispatch_message(&dispatcher, Message::UpdateStatus(response));
+                    }
                 }
                 Err(e) => {
-                    mq.lock().unwrap().push(Message::ShowError(format!("Failed to get status: {}", e)));
+                    if alive.load(Ordering::Acquire) {
+                        dispatch_message(
+                            &dispatcher,
+                            Message::ShowError(format!("Failed to get status: {}", e)),
+                        );
+                    }
                 }
             }
         });
@@ -272,7 +369,7 @@ impl WarpGuiWindow {
         let status_text = &response.details;
         let is_connected = status_text == "Connected";
         let is_connecting = status_text == "Connecting";
-        
+
         *self.imp().is_connected.borrow_mut() = is_connected;
 
         // Update status label
@@ -318,4 +415,13 @@ impl WarpGuiWindow {
         // This would need parsing from warp-cli output
         // For now, we'll keep it as WARP
     }
+}
+
+fn dispatch_message(target: &SendWeakRef<WarpGuiWindow>, message: Message) {
+    let target = target.clone();
+    glib::MainContext::default().invoke(move || {
+        if let Some(window) = target.upgrade() {
+            window.handle_message(message);
+        }
+    });
 }
